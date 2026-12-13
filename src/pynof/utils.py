@@ -266,6 +266,8 @@ def computeLagrange2(n, cj12, ck12, C, H, I, b_mnl, p):
     else:
         Hmat, I_MO = pynof.JKH_MO_tmp(C, H, I, b_mnl, p)
 
+    # The next ID step needs the original frozen-core contributions.
+    cj12, ck12 = cj12.copy(), ck12.copy()
     np.fill_diagonal(cj12, 0)  # Remove diag.
     np.fill_diagonal(ck12, 0)  # Remove diag.
 

@@ -929,6 +929,10 @@ def ocupacion_ebi(x, N):
 
 def calce(n, cj12, ck12, J_MO, K_MO, H_core, p):
 
+    # ID can reuse these matrices and needs their frozen-core diagonals.
+    cj12, ck12 = cj12.copy(), ck12.copy()
+    np.fill_diagonal(cj12, 0)
+    np.fill_diagonal(ck12, 0)
     E = 0
 
     if p.MSpin == 0:
@@ -939,11 +943,9 @@ def calce(n, cj12, ck12, J_MO, K_MO, H_core, p):
         E = E + np.einsum("i,i", n[p.nalpha : p.nbf5], np.diagonal(J_MO)[p.nalpha : p.nbf5], optimize=True)
 
         # C^J JMO
-        np.fill_diagonal(cj12, 0)  # Remove diag.
         E = E + np.einsum("ij,ji->", cj12, J_MO, optimize=True)  # sum_ij
 
         # C^K KMO
-        np.fill_diagonal(ck12, 0)  # Remove diag.
         E = E - np.einsum("ij,ji->", ck12, K_MO, optimize=True)  # sum_ij
 
     elif not p.MSpin == 0:
@@ -962,7 +964,6 @@ def calce(n, cj12, ck12, J_MO, K_MO, H_core, p):
         )  # (Nalpha,Nbf5)
 
         # C^J JMO
-        np.fill_diagonal(cj12, 0)  # Remove diag.
         E = E + np.einsum("ij,ji->", cj12[: p.nbeta, : p.nbeta], J_MO[: p.nbeta, : p.nbeta], optimize=True)  # sum_ij
         E = E + np.einsum(
             "ij,ji->", cj12[: p.nbeta, p.nalpha : p.nbf5], J_MO[p.nalpha : p.nbf5, : p.nbeta], optimize=True
@@ -978,7 +979,6 @@ def calce(n, cj12, ck12, J_MO, K_MO, H_core, p):
         )  # sum_ij
 
         # C^K KMO
-        np.fill_diagonal(ck12, 0)  # Remove diag.
         E = E - np.einsum("ij,ji->", ck12[: p.nbeta, : p.nbeta], K_MO[: p.nbeta, : p.nbeta], optimize=True)  # sum_ij
         E = E - np.einsum(
             "ij,ji->", ck12[: p.nbeta, p.nalpha : p.nbf5], K_MO[p.nalpha : p.nbf5, : p.nbeta], optimize=True

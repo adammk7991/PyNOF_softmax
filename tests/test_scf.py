@@ -195,3 +195,26 @@ def test_malformed_id_guess_is_not_silently_ignored(tmp_path):
     path.write_bytes(b"invalid")
     with pytest.raises(ValueError):
         pynof.read_fmiug0(str(tmp_path / "broken"))
+
+
+def test_reused_coefficients_keep_both_frozen_orbital_contributions(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    mol = pynof.molecule("0 1\n" + "".join(f"H 0 0 {i}\n" for i in range(6)))
+    p = pynof.param(mol, "sto-3g")
+    p.ipnof = 7
+    p.orb_method = "ID"
+    p.freeze_occ = True
+    p.no1 = 2
+    p.ndoc = p.ndns = 1
+    p.set_ncwo(1)
+    s, _, _, h, eri, b, _ = pynof.compute_integrals(p.wfn, mol, p)
+    c = np.linalg.inv(np.linalg.cholesky(s).T)
+    x = pynof.compute_gammas_softmax(p.ndoc, p.ncwo)
+    expected, _, _, _, n, cj, ck = pynof.occoptr(x, c, h, eri, b, p)
+    for _ in range(2):
+        # ID uses the core diagonal, even after other energy/gradient paths.
+        e, *_ = pynof.ENERGY1r(c, n, h, eri, b, cj, ck, p)
+        assert e == pytest.approx(expected, abs=2e-12)
+        mo = pynof.computeJKH_MO(c, h, eri, b, p)
+        pynof.calce(n, cj, ck, *mo, p)
+        pynof.calcorbg(np.zeros(p.nvar), n, cj, ck, c, h, eri, b, p)
