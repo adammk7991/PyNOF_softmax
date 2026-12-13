@@ -48,7 +48,8 @@ def test_iteration_uses_sorted_occupations_for_energy_gradients_and_next_id_step
 
     monkeypatch.setattr(pynof.minimization, "minimize", optimize)
     monkeypatch.setattr(pynof, "orboptr", record_id)
-    result = pynof.compute_energy(mol, p, C=c)
+    with pytest.warns(RuntimeWarning, match="maxit=2"):
+        result = pynof.compute_energy(mol, p, C=c)
     row = next(line.split() for line in capsys.readouterr().out.splitlines() if re.match(r"^\s*0\s+\d+\s+\d+", line))
     expected_c = c[:, [3, 1, 2, 0, 4, 5, 6, 7]]
     expected_x = np.array([-2.0, -1.5, -3.0, -2.5, -4.0, -3.5])
@@ -89,5 +90,87 @@ def test_geometry_gradient_receives_coefficients_in_final_subspace_order(h4, mon
     monkeypatch.setattr(pynof, "order_subspaces", reverse_pairs)
     monkeypatch.setattr(pynof, "compute_geom_gradients", check_coefficients)
     p.maxit = 0
-    result = pynof.compute_energy(mol, p, C=c, n=n, gradients=True)
+    with pytest.warns(RuntimeWarning, match="maxit=0"):
+        result = pynof.compute_energy(mol, p, C=c, n=n, gradients=True)
     np.testing.assert_allclose(result[2], n[[1, 0, 3, 2]])
+
+
+def fixed_steps(monkeypatch, gorb=0.0, gocc=0.0, outer_change=0.0, occ_change=0.0):
+    """Hold the state fixed while controlling each outer stopping condition."""
+    initial_step = True
+
+    def optimize(fun, x, args, **kwargs):
+        nonlocal initial_step
+        e = fun(x, *args) + (outer_change if initial_step else 0.0)
+        initial_step = False
+        return SimpleNamespace(x=x, fun=e, nit=0, success=True)
+
+    def orbital_step(c, n, h, eri, b, cj, ck, iteration, limit, f, p, printmode):
+        e, *_ = pynof.ENERGY1r(c, n, h, eri, b, cj, ck, p)
+        return e + occ_change, c, 0, True, limit, f
+
+    monkeypatch.setattr(pynof.minimization, "minimize", optimize)
+    monkeypatch.setattr(pynof, "orboptr", orbital_step)
+    monkeypatch.setattr(pynof, "calcorbg", lambda y, *args: np.full_like(y, gorb))
+    monkeypatch.setattr(pynof, "calcoccg", lambda x, *args: np.full_like(x, gocc))
+
+
+@pytest.mark.parametrize("failed", ["gorb", "gocc", "outer_change", "occ_change"])
+def test_inner_success_cannot_mask_a_failed_scf_condition(h4, monkeypatch, failed):
+    mol, p, c, *_ = h4
+    limits = dict(gorb=1e-4, gocc=1e-4, outer_change=2 * p.threshe, occ_change=2 * p.threshen)
+    fixed_steps(monkeypatch, **{failed: limits[failed]})
+    p.maxit = 1
+    with pytest.warns(RuntimeWarning, match="maxit=1"):
+        result = pynof.compute_energy(mol, p, C=c, printmode=False)
+    assert not p.converged
+    assert p.scf_iterations == 1
+    assert len(result) == 4 and np.isfinite(result[0])
+
+
+def test_unconverged_state_is_labelled_in_output(h4, monkeypatch, capsys):
+    mol, p, c, *_ = h4
+    fixed_steps(monkeypatch, gorb=0.05)
+    with pytest.warns(RuntimeWarning, match="maxit=2"):
+        pynof.compute_energy(mol, p, C=c)
+    output = capsys.readouterr().out
+    assert "not converged" in output.lower()
+    assert "Final NOF Total Energy" not in output
+    assert p.scf_iterations == 2
+
+
+def test_configurable_gradient_thresholds_and_quiet_mode(h4, monkeypatch, capsys):
+    mol, p, c, *_ = h4
+    fixed_steps(monkeypatch, gorb=1e-4, gocc=1e-4)
+    p.tol_gorb = p.tol_gocc = 1e-3
+    pynof.compute_energy(mol, p, C=c, printmode=False)
+    assert p.converged and p.scf_iterations == 1
+    assert not capsys.readouterr().out
+
+
+def test_frozen_occupations_do_not_prevent_orbital_convergence(h4, monkeypatch):
+    mol, p, c, *_ = h4
+    fixed_steps(monkeypatch, gocc=0.2)
+    p.freeze_occ = True
+    result = pynof.compute_energy(mol, p, C=c, printmode=False)
+    assert p.converged and p.scf_iterations == 1
+    np.testing.assert_allclose(result[2][:2], 0.999)
+
+
+def test_perturbation_on_last_step_returns_the_saved_stationary_state(h4, monkeypatch):
+    mol, p, c, *_ = h4
+    p.maxit = 1
+    fixed_steps(monkeypatch)
+    monkeypatch.setattr(pynof, "perturb_solution", lambda c, x, *args: (c, x + 3))
+    with pytest.warns(RuntimeWarning, match="maxit=1"):
+        result = pynof.compute_energy(mol, p, C=c, perturb=True, printmode=False)
+    np.testing.assert_allclose(result[2][:2], 0.999)
+
+
+def test_id_must_continue_when_lagrange_difference_masks_a_large_gradient(h4, monkeypatch):
+    _, p, c, h, eri, b = h4
+    elag = np.diag(-np.arange(p.nbf, dtype=float))
+    elag[0, 1] = 1e-4
+    monkeypatch.setattr(pynof, "ENERGY1r", lambda *args: (-4.0, elag, 1e-4, 1e-4))
+    result = pynof.orboptr(c, None, h, eri, b, None, None, 0, 0, None, p, False)
+    assert result[-1] is not None

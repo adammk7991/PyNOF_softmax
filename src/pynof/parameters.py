@@ -76,9 +76,9 @@ class param:
         self.ipnof = 8  # PNOFi a calcular
         self.ista = 0  # PNOFi a calcular
         self.threshl = 10**-3  # Convergencia de los multiplicadores de Lagrange
-        self.threshe = 10**-4  # Convergencia de la energía
+        self.threshe = 10**-4  # Absolute energy change over an outer SCF step (Eh)
         self.threshec = 10**-8  # Convergencia  de la energía en optimización orbital
-        self.threshen = 10**-10  # Convergencia  de la energía en optimización de ocupaciones
+        self.threshen = 10**-10  # Absolute energy change in the occupation step (Eh)
         self.scaling = True  # Scaling for f
         self.nzeros = 0
         self.nzerosm = 5
@@ -97,8 +97,14 @@ class param:
         self.orbital_optimizer = "CG"
         self.combined_optimizer = "CG"
         self.freeze_occ = False
-        self.tol_gorb = 1e-3
-        self.tol_gocc = 1e-2
+        # Euclidean norms at the same point after both optimizations.
+        self.tol_gorb = 1e-5
+        self.tol_gocc = 1e-5
+        self.converged = False
+        self.scf_iterations = 0
+        # Keep the optional perturbation independent of SCF tolerances.
+        self.perturb_gorb = 1e-3
+        self.perturb_gocc = 1e-2
         self.gpu = False
         self.RI = False
         self.jit = False

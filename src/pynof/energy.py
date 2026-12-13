@@ -1,3 +1,5 @@
+import warnings
+
 import numpy as np
 from scipy.linalg import eigh
 from time import time
@@ -31,9 +33,15 @@ def compute_energy(
     erpa=False,
     iter_erpa=0,
 ):
-    """Compute Natural Orbital Functional single point energy"""
+    """Compute a single-point NOF energy.
+
+    Check p.converged before using the result. The return tuple is also
+    available on iteration exhaustion, which emits a RuntimeWarning.
+    """
 
     t1 = time()
+    p.converged = False
+    p.scf_iterations = 0
 
     wfn = p.wfn
     S, T, V, H, I, b_mnl, Dipole = pynof.compute_integrals(wfn, mol, p)
@@ -71,14 +79,13 @@ def compute_energy(
             C = wfn_HF.Ca().np
     else:
         guess = None
-    C = pynof.check_ortho(C, S, p)
+    C = pynof.check_ortho(C, S, p, printmode)
 
     # Guess Occupation Numbers (n)
     if n is None:
         if p.occ_method == "Trigonometric":
             gamma = pynof.compute_gammas_trigonometric(p.ndoc, p.ncwo)
         if p.occ_method == "Softmax":
-             #p.nv = p.nbf5 - p.no1 - p.nsoc
             gamma = pynof.compute_gammas_softmax(p.ndoc, p.ncwo)
         if p.occ_method == "EBI":
             p.nbf5 = p.nbf
@@ -99,7 +106,8 @@ def compute_energy(
     E_old, _, _, gamma, n, cj12, ck12 = pynof.occoptr(gamma, C, H, I, b_mnl, p)
 
     itlim = 0
-    Estored, Cstored, gammastored = 0, 0, 0
+    best = None
+    optimize_occ = p.ndoc > 0 and p.nv > 0 and not p.freeze_occ
 
     if printmode:
         print("")
@@ -107,21 +115,26 @@ def compute_energy(
         print("==================")
         print("")
         print(
-            "{:^7} {:^7}  {:^7}  {:^14} {:^14} {:^14}   {:^6}   {:^6} {:^6} {:^6}".format(
-                "Nitext", "Nit_orb", "Nit_occ", "Eelec", "Etot", "Ediff", "Grad_orb", "Grad_occ", "Conv Orb", "Conv Occ"
+            "{:^7} {:^7} {:^7} {:^16} {:^16} {:^12} {:^11} {:^11} {:^12} {:^8}".format(
+                "Nitext", "Nit_orb", "Nit_occ", "Eelec", "Etot", "Ediff", "Grad_orb", "Grad_occ", "Ediff_occ", "Conv"
             )
         )
     for i_ext in range(p.maxit):
-        if p.orb_method == "ID":
-            E_orb, C, nit_orb, success_orb, itlim, fmiug0 = pynof.orboptr(
+        p.scf_iterations = i_ext + 1
+        if p.nvar == 0:
+            E_orb, nit_orb = E_old, 0
+        elif p.orb_method == "ID":
+            E_orb, C, nit_orb, _, itlim, fmiug0 = pynof.orboptr(
                 C, n, H, I, b_mnl, cj12, ck12, i_ext, itlim, fmiug0, p, printmode
             )
-        if p.orb_method == "Rotations":
-            E_orb, C, nit_orb, success_orb = pynof.orbopt_rotations(gamma, C, H, I, b_mnl, p)
-        if p.orb_method == "ADAM":
-            E_orb, C, nit_orb, success_orb = pynof.orbopt_adam(gamma, C, H, I, b_mnl, p)
+        elif p.orb_method == "Rotations":
+            E_orb, C, nit_orb, _ = pynof.orbopt_rotations(gamma, C, H, I, b_mnl, p)
+        elif p.orb_method == "ADAM":
+            E_orb, C, nit_orb, _ = pynof.orbopt_adam(gamma, C, H, I, b_mnl, p)
+        else:
+            raise ValueError(f"Unknown orbital optimization method: {p.orb_method}")
 
-        _, nit_occ, success_occ, gamma, n, cj12, ck12 = pynof.occoptr(gamma, C, H, I, b_mnl, p)
+        _, nit_occ, _, gamma, n, cj12, ck12 = pynof.occoptr(gamma, C, H, I, b_mnl, p)
         if p.occ_method == "Softmax":
             C, sorted_gamma = pynof.order_occupations_softmax(C, gamma, H, I, b_mnl, p)
             if not np.array_equal(sorted_gamma, gamma):
@@ -133,38 +146,42 @@ def compute_energy(
         J_MO, K_MO, H_core = pynof.computeJKH_MO(C, H, I, b_mnl, p)
         E = pynof.calce(n, cj12, ck12, J_MO, K_MO, H_core, p)
         E_diff = E - E_old
+        E_diff_occ = E - E_orb
         E_old = E
 
         y = np.zeros((p.nvar))
         grad_orb = pynof.calcorbg(y, n, cj12, ck12, C, H, I, b_mnl, p)
-        grad_occ = pynof.calcoccg(gamma, J_MO, K_MO, H_core, p)
-        print(
-            "{:6d} {:6d} {:6d}   {:14.8f} {:14.8f} {:15.8f}      {:3.1e}    {:3.1e}   {}   {}".format(
-                i_ext,
-                nit_orb,
-                nit_occ,
-                E,
-                E + E_nuc,
-                E_diff,
-                np.linalg.norm(grad_orb),
-                np.linalg.norm(grad_occ),
-                success_orb,
-                success_occ,
+        grad_occ = pynof.calcoccg(gamma, J_MO, K_MO, H_core, p) if optimize_occ else np.zeros_like(gamma)
+        norm_orb = np.linalg.norm(grad_orb)
+        norm_occ = np.linalg.norm(grad_occ)
+        orbital_ok = norm_orb < p.tol_gorb
+        occupation_ok = not optimize_occ or (norm_occ < p.tol_gocc and abs(E_diff_occ) < p.threshen)
+        converged = orbital_ok and occupation_ok and abs(E_diff) < p.threshe
+
+        if printmode:
+            occ_text = f"{norm_occ:11.4e}" if optimize_occ else "      fixed"
+            print(
+                f"{i_ext:6d} {nit_orb:7d} {nit_occ:7d} {E:16.10f} {E + E_nuc:16.10f} {E_diff:12.4e} "
+                f"{norm_orb:11.4e} {occ_text} {E_diff_occ:12.4e}    {converged}"
             )
-        )
 
-        if (success_orb or np.linalg.norm(grad_orb) < 1e-3) and (success_occ or np.linalg.norm(grad_occ) < 1e-3):
-
-            if perturb and E - Estored < -1e-4:
-                print("Increasing Gradient")
-                Estored, Cstored, gammastored = E, C.copy(), gamma.copy()
-                C, gamma = pynof.perturb_solution(C, gamma, grad_orb, grad_occ, p)
-                n, cj12, ck12 = _occupation_state(gamma, p)
-            else:
-                print("Solution does not improve anymore")
-                if Estored < E:
-                    E, C, gamma = Estored, Cstored, gammastored
+        if converged:
+            if not perturb or (best is not None and E >= best[0] - 1e-4):
+                p.converged = True
                 break
+            best = E, C.copy(), gamma.copy(), fmiug0
+            C, gamma = pynof.perturb_solution(C, gamma, grad_orb, grad_occ, p)
+            n, cj12, ck12 = _occupation_state(gamma, p)
+
+    if best is not None and (not p.converged or best[0] < E):
+        _, C, gamma, fmiug0 = best
+    if not p.converged:
+        message = f"SCF not converged after maxit={p.maxit} outer iterations"
+        if best is not None:
+            message += ". Returning the best stationary state before perturbation"
+        warnings.warn(message, RuntimeWarning, stacklevel=2)
+        if printmode:
+            print(message)
 
     if p.orb_method == "ID":
         np.save(p.title + "_fmiug0.npy", fmiug0)
@@ -173,7 +190,8 @@ def compute_energy(
 
     n, cj12, ck12 = _occupation_state(gamma, p)
     E, elag, sumdiff, maxdiff = pynof.ENERGY1r(C, n, H, I, b_mnl, cj12, ck12, p)
-    print("\nLagrage sumdiff {:3.1e} maxfdiff {:3.1e}".format(sumdiff, maxdiff))
+    if printmode:
+        print("\nLagrange sumdiff {:3.1e} maxdiff {:3.1e}".format(sumdiff, maxdiff))
 
     if p.ipnof > 4:
         C, n, elag = pynof.order_subspaces(C, n, elag, H, I, b_mnl, p)
@@ -202,12 +220,13 @@ def compute_energy(
         print("")
 
         print("----------------")
-        print(" Final Energies ")
+        print(" Final Energies " if p.converged else " Unconverged energies ")
         print("----------------")
 
         if guess == "HF" or guess == "HFIDr":
             print("       HF Total Energy = {:15.7f}".format(E_nuc + EHF))
-        print("Final NOF Total Energy = {:15.7f}".format(E_nuc + E))
+        label = "Final" if p.converged else "Unconverged"
+        print(f"{label} NOF Total Energy = {E_nuc + E:15.7f}")
         if guess == "HF" or guess == "HFIDr":
             print("    Correlation Energy = {:15.7f}".format(E - EHF))
         print("")
@@ -218,7 +237,8 @@ def compute_energy(
     pynof.fchk(p.title, wfn, mol, "Energy", E_t, elag, n, C, p)
 
     t2 = time()
-    print("Elapsed Time: {:10.2f} (Seconds)".format(t2 - t1))
+    if printmode:
+        print("Elapsed Time: {:10.2f} (Seconds)".format(t2 - t1))
 
     if nofmp2:
         pynof.nofmp2(n, C, H, I, b_mnl, E_nuc, p)

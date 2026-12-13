@@ -83,8 +83,11 @@ def occoptr(gamma, C, H, I, b_mnl, p):
 
     optimize = p.ndoc > 0 and p.nv > 0 and not p.freeze_occ
     if optimize:
+        # SciPy's CG and BFGS defaults test a maximum component. Leave
+        # room for the Euclidean norm tested by the outer SCF iteration.
         res = minimize(
-            pynof.calcocce, gamma, args=(J_MO, K_MO, H_core, p), jac=pynof.calcoccg, method=p.occupation_optimizer
+            pynof.calcocce, gamma, args=(J_MO, K_MO, H_core, p), jac=pynof.calcoccg,
+            method=p.occupation_optimizer, tol=p.tol_gocc / np.sqrt(p.nv),
         )
         gamma = res.x
         E = res.fun
@@ -106,7 +109,7 @@ def orboptr(C, n, H, I, b_mnl, cj12, ck12, i_ext, itlim, fmiug0, p, printmode):
 
     E, elag, sumdiff, maxdiff = pynof.ENERGY1r(C, n, H, I, b_mnl, cj12, ck12, p)
 
-    if maxdiff < p.threshl:  # and abs(E_diff)<p.threshe):
+    if maxdiff < p.threshl and 4 * np.linalg.norm(np.triu(elag - elag.T, 1)) < p.tol_gorb:
         success_orb = True
         return E, C, i_int, success_orb, itlim, fmiug0
 
@@ -176,6 +179,7 @@ def orbopt_rotations(gamma, C, H, I, b_mnl, p):
             jac=True,
             hess="2-point",
             method=p.orbital_optimizer,
+            tol=p.tol_gorb / np.sqrt(p.nvar),
             options={"maxiter": p.maxloop},
         )
     else:
@@ -185,6 +189,7 @@ def orbopt_rotations(gamma, C, H, I, b_mnl, p):
             args=(n, cj12, ck12, C, H, I, b_mnl, p),
             jac=True,
             method=p.orbital_optimizer,
+            tol=p.tol_gorb / np.sqrt(p.nvar),
             options={"maxiter": p.maxloop},
         )
 
@@ -228,7 +233,7 @@ def orbopt_adam(gamma, C, H, I, b_mnl, p):
 
         grad = pynof.calcorbg(y * 0, n, cj12, ck12, C, H, I, b_mnl, p)
 
-        if np.linalg.norm(grad) < 10**-4 and improved:
+        if np.linalg.norm(grad) < p.tol_gorb:
             success = True
             break
 
@@ -247,7 +252,7 @@ def orbopt_adam(gamma, C, H, I, b_mnl, p):
             best_E = E
             improved = True
 
-    if not improved:
+    if not improved and not success:
         p.alpha = p.alpha / 10
         p.maxloop = p.maxloop + 30
         # print("      alpha ",p.alpha)

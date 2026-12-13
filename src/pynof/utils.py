@@ -435,7 +435,7 @@ def fmiug_scaling(fmiug0, elag, i_ext, nzeros, nbf, noptorb):
 
     # scaling
     fmiug = np.zeros((nbf, nbf))
-    if i_ext == 0 and fmiug0 is None:
+    if fmiug0 is None:
         fmiug[:noptorb, :noptorb] = (elag[:noptorb, :noptorb] + elag[:noptorb, :noptorb].T) / 2
 
     else:
@@ -483,7 +483,7 @@ def fmiug_diis(fk, fmiug, idiis, bdiis, cdiis, maxdiff, noptorb, ndiis, perdiis)
     return fk, fmiug, idiis, bdiis
 
 
-def check_ortho(C, S, p):
+def check_ortho(C, S, p, printmode=True):
 
     # Revisa ortonormalidad
     orthonormality = True
@@ -492,15 +492,16 @@ def check_ortho(C, S, p):
     if np.any(ortho_deviation > 10**-6):
         orthonormality = False
     if not orthonormality:
-        print(
-            "Orthonormality violations {:d}, Maximum Violation {:f}".format(
-                (ortho_deviation > 10**-6).sum(), ortho_deviation.max()
+        if printmode:
+            print(
+                "Orthonormality violations {:d}, Maximum Violation {:f}".format(
+                    (ortho_deviation > 10**-6).sum(), ortho_deviation.max()
+                )
             )
-        )
-        print("Trying to orthonormalize")
+            print("Trying to orthonormalize")
         C = orthonormalize(C, S)
-        C = check_ortho(C, S, p)
-    else:
+        C = check_ortho(C, S, p, printmode)
+    elif printmode:
         print("No violations of the orthonormality")
     for j in range(p.nbf):
         # Obtiene el índice del coeficiente con mayor valor absoluto del MO
@@ -584,11 +585,12 @@ def extract_tiu_tensor(t, k):
 
 
 def perturb_solution(C, gamma, grad_orb, grad_occ, p):
-    grad_orb = pynof.perturb_gradient(grad_orb, p.tol_gorb)
+    grad_orb = pynof.perturb_gradient(grad_orb, p.perturb_gorb)
     y = -grad_orb
     C = pynof.rotate_orbital(y, C, p)
-    grad_occ = pynof.perturb_gradient(grad_occ, p.tol_gocc)
-    gamma += -grad_occ
+    if not p.freeze_occ:
+        grad_occ = pynof.perturb_gradient(grad_occ, p.perturb_gocc)
+        gamma += -grad_occ
 
     return C, gamma
 
