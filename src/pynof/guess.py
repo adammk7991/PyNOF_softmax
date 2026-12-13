@@ -75,7 +75,7 @@ def order_subspaces(old_C, old_n, elag, H, I, b_mnl, p):
 
 
 def order_occupations_softmax(old_C, old_gamma, H, I, b_mnl, p):
-    """Order thr occupation numbers inside each subspace to ensure that the
+    """Order the occupation numbers inside each subspace to ensure that the
     strongly occupied orbitals have the largest occupations"""
 
     C = old_C.copy()
@@ -93,8 +93,9 @@ def order_occupations_softmax(old_C, old_gamma, H, I, b_mnl, p):
         old_ll_x = old_ll - p.ndns - p.no1
         old_ul_x = old_ll_x + p.ndoc * (p.ncwo)
 
-        gamma_tmp = np.concatenate(([0],old_gamma[old_ll_x:old_ul_x:p.ndoc]))
-        sort_idx = gamma_tmp.argsort()[::-1]
+        gamma_tmp = np.concatenate(([0], old_gamma[old_ll_x:old_ul_x:p.ndoc]))
+        # Keep ties in their original order across successive SCF steps.
+        sort_idx = np.argsort(-gamma_tmp, kind="stable")
 
         gamma_tmp = gamma_tmp[sort_idx] - max(gamma_tmp)
         C_tmp = C_tmp[:, sort_idx]
