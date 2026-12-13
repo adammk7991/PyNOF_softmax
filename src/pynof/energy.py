@@ -42,6 +42,10 @@ def compute_energy(
     t1 = time()
     p.converged = False
     p.scf_iterations = 0
+    if p.MSpin != 0:
+        # computeLagrange2 only builds orbital multipliers for MSpin=0.
+        # An all-zero matrix would spuriously satisfy the gradient test.
+        raise NotImplementedError("SCF orbital gradients are unavailable for MSpin != 0")
 
     wfn = p.wfn
     S, T, V, H, I, b_mnl, Dipole = pynof.compute_integrals(wfn, mol, p)

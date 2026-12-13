@@ -218,3 +218,20 @@ def test_reused_coefficients_keep_both_frozen_orbital_contributions(monkeypatch,
         mo = pynof.computeJKH_MO(c, h, eri, b, p)
         pynof.calce(n, cj, ck, *mo, p)
         pynof.calcorbg(np.zeros(p.nvar), n, cj, ck, c, h, eri, b, p)
+
+
+def test_missing_spin_gradient_cannot_report_false_convergence(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    mol = pynof.molecule("0 2\nH 0 0 0\nH 0 0 1\nH 0 0 2\n")
+    p = pynof.param(mol, "sto-3g")
+    p.ipnof = 7
+    p.MSpin = 1
+    p.orb_method = "ID"
+    p.freeze_occ = True
+    p.maxit = 1
+    s, *_ = pynof.compute_integrals(p.wfn, mol, p)
+    c = np.linalg.inv(np.linalg.cholesky(s).T)
+    with pytest.raises(NotImplementedError, match="MSpin"):
+        pynof.compute_energy(mol, p, C=c, printmode=False)
+    assert not p.converged and p.scf_iterations == 0
+    assert not (tmp_path / "pynof_C.npy").exists()

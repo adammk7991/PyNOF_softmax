@@ -60,3 +60,10 @@ An exhausted iteration limit emits a `RuntimeWarning` even in quiet mode.
 The return tuple stays available for diagnostics or a restart. Convergence
 only establishes stationarity within these tolerances. Different orbital
 optimizers can reach different stationary points, including saddles.
+
+The orbital gradient implementation currently supports the default
+`p.MSpin = 0`. With an explicit nonzero `MSpin`, `compute_energy` raises
+`NotImplementedError` before starting SCF. The missing spin-specific
+orbital multipliers would otherwise give a spurious zero gradient.
+This check concerns the `MSpin` setting, which is distinct from the
+multiplicity supplied in the molecular geometry.
