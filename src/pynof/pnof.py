@@ -310,16 +310,40 @@ def CJCKD7(n, ista, no1, ndoc, nsoc, nbeta, nalpha, ndns, ncwo, MSpin, paired=Tr
 
 
 @njit(parallel=True, cache=True)
-def der_CJCKD7(n, ista, dn_dgamma, no1, ndoc, nalpha, nbeta, nv, nbf5, ndns, ncwo, paired=True):
+def der_CJCKD7(n, ista, dn_dgamma, no1, ndoc, nalpha, nbeta, nv, nbf5, ndns, ncwo,
+               paired=True, softmax=False):
 
     fi = _pnof7_factors(n, ista, no1, ndoc, ndns, ncwo, paired)
     if len(n) != nbf5 or dn_dgamma.shape != (nbf5, nv):
         raise ValueError("Inconsistent PNOF7 occupation derivative dimensions")
+    if softmax and nv != ndoc * ncwo:
+        raise ValueError("Inconsistent PNOF7 softmax dimensions")
     root = np.sqrt(n)
     droot = np.zeros((nbf5, nv))
     dfi_dgamma = np.zeros((nbf5, nv))
+    first_weak = no1 + ndns
     for i in prange(no1, nbf5):
-        for k in range(nv):
+        start, stride = 0, 1
+        if softmax and ncwo > 1:
+            # A logit only affects its own pair.
+            if i < no1 + ndoc:
+                start = no1 + ndoc - 1 - i
+            elif first_weak <= i < first_weak + nv:
+                start = (i - first_weak) % ndoc
+            else:
+                continue
+            stride = ndoc
+        for k in range(start, nv, stride):
+            if softmax and ncwo > 1 and i != first_weak + k:
+                # Cancel sqrt(n_i) before the product -n_i*n_j can underflow.
+                nj = n[first_weak + k]
+                droot[i, k] = -0.5 * root[i] * nj
+                if ista == 0:
+                    if fi[i] > 0.0:
+                        dfi_dgamma[i, k] = -0.5 * (1 - 2 * n[i]) * (n[i] / fi[i]) * nj
+                else:
+                    dfi_dgamma[i, k] = -2 * (1 - 2 * n[i]) * n[i] * nj
+                continue
             # Divide before scaling. At an exact zero the limiting softmax
             # derivative is zero, but even a subnormal weight can contribute.
             dn = dn_dgamma[i, k]
@@ -693,7 +717,8 @@ def PNOFi_selector(n, p):
     return cj12, ck12
 
 
-def der_PNOFi_selector(n, dn_dgamma, p):
+def der_PNOFi_selector(n, dn_dgamma, p, *, softmax=False):
+    """Use the supplied Jacobian unless the caller knows its exact softmax form."""
     if p.ipnof == 4:
         Dcj12r, Dck12r = der_CJCKD4(
             n, p.ista, dn_dgamma, p.no1, p.ndoc, p.nalpha, p.nbeta, p.nv, p.nbf5, p.ndns, p.ncwo
@@ -706,6 +731,7 @@ def der_PNOFi_selector(n, dn_dgamma, p):
         Dcj12r, Dck12r = der_CJCKD7(
             n, p.ista, dn_dgamma, p.no1, p.ndoc, p.nalpha, p.nbeta, p.nv, p.nbf5, p.ndns, p.ncwo,
             getattr(p, "occ_method", "Softmax") != "EBI",
+            softmax,
         )
     if p.ipnof == 8:
         Dcj12r, Dck12r = der_CJCKD8(
@@ -1037,7 +1063,7 @@ def calcoccg(gamma, J_MO, K_MO, H_core, p):
     grad = np.zeros((p.nv))
 
     n, dn_dgamma = ocupacion(gamma, p.no1, p.ndoc, p.nalpha, p.nv, p.nbf5, p.ndns, p.ncwo, p.HighSpin, p.occ_method)
-    Dcj12r, Dck12r = der_PNOFi_selector(n, dn_dgamma, p)
+    Dcj12r, Dck12r = der_PNOFi_selector(n, dn_dgamma, p, softmax=p.occ_method == "Softmax")
 
     if p.MSpin == 0:
 

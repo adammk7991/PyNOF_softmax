@@ -130,3 +130,33 @@ def test_inconsistent_derivative_dimensions_are_rejected():
     n = np.array([0.9, 0.8, 0.2, 0.1])
     with pytest.raises(ValueError, match="dimensions"):
         pynof.der_PNOFi_selector(n, np.zeros((4, 1)), p)
+
+
+@pytest.mark.parametrize("ref,other", [(0, 3), (3, 0), (5, 0)])
+@pytest.mark.parametrize("interpair", [False, True])
+def test_cross_derivative_survives_an_underflowed_softmax_product(ref, other, interpair):
+    p = parameters(ncwo=2)
+    # One dominant orbital and two small ones. Pick different labels for
+    # the dominant orbital to exercise the implicit reference as well.
+    logits = {ref: 0.0, other: -400.0}
+    last = next(i for i in (3, 5) if i not in logits)
+    logits[last] = -420.0
+    x = np.array([0.0, logits[3] - logits[0], 0.0, logits[5] - logits[0]])
+    j = np.zeros((6, 6))
+    k = np.zeros_like(j)
+    partner = 1 if interpair else ref
+    k[other, partner] = k[partner, other] = 1.0
+    gradient = pynof.calcoccg(x, j, k, np.zeros(6), p)
+    # dE/dx_last is 2 n_last sqrt(n_ref n_other) within the pair.
+    # For exchange with the uniform pair it is Phi_1 n_last sqrt(n_other)
+    # to FP64 precision. Phi_1 = sqrt((1/3)(2/3)).
+    factor = np.sqrt(2.0) / 3 if interpair else 2.0
+    np.testing.assert_allclose(gradient[last - 2], factor * np.exp(-620.0), rtol=3e-15, atol=0)
+
+
+def test_derivative_selector_respects_explicit_zero_jacobian():
+    p = parameters(ncwo=2)
+    n = np.array([0.7, 0.8, 0.1, 0.2, 0.1, 0.1])
+    dj, dk = pynof.der_PNOFi_selector(n, np.zeros((6, 4)), p)
+    np.testing.assert_array_equal(dj, 0)
+    np.testing.assert_array_equal(dk, 0)
