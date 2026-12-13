@@ -665,10 +665,12 @@ def compute_gammas_trigonometric(ndoc, ncwo):
     nv = ncwo * ndoc
 
     gamma = np.zeros((nv))
+    if ncwo == 0:
+        return gamma
     for i in range(ndoc):
         gamma[i] = np.arccos(np.sqrt(2.0 * 0.999 - 1.0))
         for j in range(ncwo - 1):
-            ig = ndoc + (ndoc - i - 1) + j * ncwo
+            ig = ndoc + (ndoc - i - 1) + j * ndoc
             gamma[ig] = np.arcsin(np.sqrt(1.0 / (ncwo - j)))
     return gamma
 
@@ -677,16 +679,10 @@ def compute_gammas_softmax(ndoc, ncwo):
     """Compute a guess for gammas in the softmax parameterization
     of the occupation numbers"""
 
-    # TODO: Add equations and look to reduce a variable
-
-    nv = ncwo * ndoc
-
-    gamma = np.zeros((nv))
-    for i in range(ndoc):
-        for j in range(ncwo):
-            ig = (ndoc - i - 1) + j * ncwo
-            gamma[ig] = np.log(max(0.001 / ncwo, 1e-16)) - np.log(0.999)
-    return gamma
+    if ncwo == 0:
+        return np.empty(0)
+    # Every pair starts with 0.999 on its reference orbital.
+    return np.full(ndoc * ncwo, np.log(0.001 / ncwo) - np.log(0.999))
 
 # @njit(jit=True,cache=True)
 def compute_gammas_ebi(ndoc, nbf):
