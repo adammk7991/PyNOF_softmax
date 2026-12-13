@@ -111,3 +111,22 @@ def test_gradient_for_multiple_partners_matches_energy_differences(ista):
     fd = [(pynof.calcocce(x + dx, *args) - pynof.calcocce(x - dx, *args)) / (2 * step)
           for dx in step * np.eye(p.nv)]
     np.testing.assert_allclose(pynof.calcoccg(x, *args), fd, rtol=1e-7, atol=1e-9)
+
+
+@pytest.mark.parametrize("ref", [0.49, 0.9])
+def test_short_pnof7_vector_is_rejected_before_partner_indexing(ref):
+    n = np.array([ref, 0.9, 0.1])
+    p = parameters()
+    with pytest.raises(ValueError, match="occupations"):
+        pynof.PNOFi_selector(n, p)
+    with pytest.raises(ValueError, match="occupations"):
+        pynof.der_PNOFi_selector(n, np.zeros((4, 2)), p)
+    with pytest.raises(ValueError, match="occupations"):
+        pynof.compute_2RDM(p, n)
+
+
+def test_inconsistent_derivative_dimensions_are_rejected():
+    p = parameters()
+    n = np.array([0.9, 0.8, 0.2, 0.1])
+    with pytest.raises(ValueError, match="dimensions"):
+        pynof.der_PNOFi_selector(n, np.zeros((4, 1)), p)

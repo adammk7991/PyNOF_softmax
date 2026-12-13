@@ -248,6 +248,10 @@ def der_CJCKD5(n, ista, dn_dgamma, no1, ndoc, nalpha, nbeta, nv, nbf5, ndns, ncw
 @njit(cache=True)
 def _pnof7_factors(n, ista, no1, ndoc, ndns, ncwo, paired):
     """Compute the PNOF7 interpair factors, including nearly full orbitals."""
+    if no1 < 0 or ndoc < 0 or ndns < ndoc or ncwo < 0:
+        raise ValueError("Invalid PNOF7 pair dimensions")
+    if len(n) < no1 + ndns + ndoc * ncwo:
+        raise ValueError("Missing occupations for the PNOF7 pair layout")
     holes = 1.0 - n
     if paired:
         # For n > 1/2, sum its partners to avoid cancellation in 1 - n.
@@ -309,6 +313,8 @@ def CJCKD7(n, ista, no1, ndoc, nsoc, nbeta, nalpha, ndns, ncwo, MSpin, paired=Tr
 def der_CJCKD7(n, ista, dn_dgamma, no1, ndoc, nalpha, nbeta, nv, nbf5, ndns, ncwo, paired=True):
 
     fi = _pnof7_factors(n, ista, no1, ndoc, ndns, ncwo, paired)
+    if len(n) != nbf5 or dn_dgamma.shape != (nbf5, nv):
+        raise ValueError("Inconsistent PNOF7 occupation derivative dimensions")
     root = np.sqrt(n)
     droot = np.zeros((nbf5, nv))
     dfi_dgamma = np.zeros((nbf5, nv))
@@ -540,6 +546,11 @@ def der_CJCKD8(n, dn_dgamma, no1, ndoc, nalpha, nbeta, nv, nbf5, ndns, ncwo, MSp
 def compute_2RDM(pp, n):
 
     norb = len(n)
+    if pp.ipnof == 7:
+        fi = _pnof7_factors(
+            n, getattr(pp, "ista", 0), pp.no1, pp.ndoc, pp.ndns, pp.ncwo,
+            getattr(pp, "occ_method", "Softmax") != "EBI",
+        )
     # PNOF5
     # Interpair Electron correlation #
     Id = np.identity(norb)
@@ -580,12 +591,7 @@ def compute_2RDM(pp, n):
 
     # PNOF7
     if pp.ipnof == 7 or pp.ipnof == 8:
-        if pp.ipnof == 7:
-            fi = _pnof7_factors(
-                n, getattr(pp, "ista", 0), pp.no1, pp.ndoc, pp.ndns, pp.ncwo,
-                getattr(pp, "occ_method", "Softmax") != "EBI",
-            )
-        else:
+        if pp.ipnof == 8:
             fi = np.sqrt(np.maximum(n * (1 - n), 0.0))
         Pi_s = np.outer(fi, fi)
         # Intrapair Electron Correlation
