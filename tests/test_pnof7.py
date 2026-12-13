@@ -56,3 +56,58 @@ def test_pnof7_selectors_accept_existing_parameter_records_without_occ_method():
     np.testing.assert_allclose(ck[0, 1], 0.84)
     np.testing.assert_array_equal(dck, 0)
     np.testing.assert_allclose(dab[0, 0, 1, 1], -0.12)
+
+
+@pytest.mark.parametrize("logit", [-710.0, -80.0, -37.0, 37.0, 80.0, 710.0])
+@pytest.mark.parametrize("partner", [3, 1], ids=["intrapair", "interpair"])
+def test_exchange_gradient_at_almost_integer_occupations(logit, partner):
+    p = parameters()
+    x = np.array([0.0, logit])
+    j = np.zeros((4, 4))
+    k = np.zeros_like(j)
+    k[0, partner] = k[partner, 0] = 1.0
+    grad = pynof.calcoccg(x, j, k, np.zeros(4), p)
+    # Pair (0,3) has occupations a,b. Pair (1,2) is equally occupied.
+    # For these integrals E is either -2 sqrt(ab) or -a - sqrt(ab).
+    root = np.exp(-abs(logit) / 2) / (1 + np.exp(-abs(logit)))
+    intra = np.tanh(logit / 2) * root
+    expected = intra if partner == 3 else root**2 + intra / 2
+    np.testing.assert_allclose(grad[1], expected, rtol=3e-15, atol=0)
+
+
+@pytest.mark.parametrize("logit", [-1000.0, 1000.0])
+def test_zero_occupations_at_underflow_produce_finite_derivatives(logit):
+    p = parameters()
+    x = np.array([0.0, logit])
+    grad = pynof.calcoccg(x, np.zeros((4, 4)), np.ones((4, 4)), np.zeros(4), p)
+    assert np.isfinite(grad).all()
+    assert grad[1] == 0
+
+
+def test_product_of_two_tiny_weak_occupations_does_not_underflow_before_sqrt():
+    p = parameters(ncwo=2)
+    x = np.array([0.0, -400.0, 0.0, -420.0])
+    n, _ = pynof.ocupacion_softmax(x, 0, 2, 2, 4, 6, 2, 2, False)
+    _, ck = pynof.PNOFi_selector(n, p)
+    _, dab = pynof.compute_2RDM(p, n)
+    j = np.zeros((6, 6))
+    k = np.zeros_like(j)
+    k[3, 5] = k[5, 3] = 1.0
+    grad = pynof.calcoccg(x, j, k, np.zeros(6), p)
+    root = np.exp(-410.0)
+    np.testing.assert_allclose(ck[3, 5], -root, rtol=2e-15, atol=0)
+    np.testing.assert_allclose(dab[3, 3, 5, 5], root, rtol=2e-15, atol=0)
+    np.testing.assert_allclose(grad[[1, 3]], root, rtol=2e-15, atol=0)
+
+
+@pytest.mark.parametrize("ista", [0, 1])
+def test_gradient_for_multiple_partners_matches_energy_differences(ista):
+    p = parameters(ncwo=3, ista=ista)
+    x = np.array([1.4, -3.2, 0.05, -4.2, -4.5, -2.7])
+    rng = np.random.default_rng(3)
+    j, k = rng.standard_normal((2, 8, 8))
+    args = (j + j.T, k + k.T, rng.standard_normal(8), p)
+    step = 1e-5
+    fd = [(pynof.calcocce(x + dx, *args) - pynof.calcocce(x - dx, *args)) / (2 * step)
+          for dx in step * np.eye(p.nv)]
+    np.testing.assert_allclose(pynof.calcoccg(x, *args), fd, rtol=1e-7, atol=1e-9)

@@ -289,18 +289,18 @@ def CJCKD7(n, ista, no1, ndoc, nsoc, nbeta, nalpha, ndns, ncwo, MSpin, paired=Tr
         ll = no1 + ndns + (ndoc - l - 1)
         ul = ll + ndoc * ncwo
 
-        n_strong = n[ldx]
-        n_weak = n[ll:ul:ndoc]
+        root_strong = np.sqrt(n[ldx])
+        root_weak = np.sqrt(n[ll:ul:ndoc])
 
         cj12[ldx, ll:ul:ndoc] = 0
         cj12[ll:ul:ndoc, ldx] = 0
 
         cj12[ll:ul:ndoc, ll:ul:ndoc] = 0
 
-        ck12[ldx, ll:ul:ndoc] = np.sqrt(n_strong * n_weak)
-        ck12[ll:ul:ndoc, ldx] = np.sqrt(n_strong * n_weak)
-
-        ck12[ll:ul:ndoc, ll:ul:ndoc] = -np.sqrt(np.outer(n_weak, n_weak))
+        # A product of two small occupations can underflow before sqrt.
+        ck12[ldx, ll:ul:ndoc] = root_strong * root_weak
+        ck12[ll:ul:ndoc, ldx] = root_strong * root_weak
+        ck12[ll:ul:ndoc, ll:ul:ndoc] = -np.outer(root_weak, root_weak)
 
     return cj12, ck12
 
@@ -309,15 +309,21 @@ def CJCKD7(n, ista, no1, ndoc, nsoc, nbeta, nalpha, ndns, ncwo, MSpin, paired=Tr
 def der_CJCKD7(n, ista, dn_dgamma, no1, ndoc, nalpha, nbeta, nv, nbf5, ndns, ncwo, paired=True):
 
     fi = _pnof7_factors(n, ista, no1, ndoc, ndns, ncwo, paired)
-
+    root = np.sqrt(n)
+    droot = np.zeros((nbf5, nv))
     dfi_dgamma = np.zeros((nbf5, nv))
     for i in prange(no1, nbf5):
-        a = max(fi[i], 10**-15)
         for k in range(nv):
+            # Divide before scaling. At an exact zero the limiting softmax
+            # derivative is zero, but even a subnormal weight can contribute.
+            dn = dn_dgamma[i, k]
+            if root[i] > 0.0:
+                droot[i, k] = 0.5 * (dn / root[i])
             if ista == 0:
-                dfi_dgamma[i, k] = 1 / (2 * a) * (1 - 2 * n[i]) * dn_dgamma[i][k]
+                if fi[i] > 0.0:
+                    dfi_dgamma[i, k] = 0.5 * (1 - 2 * n[i]) * (dn / fi[i])
             else:
-                dfi_dgamma[i, k] = 2 * (1 - 2 * n[i]) * dn_dgamma[i][k]
+                dfi_dgamma[i, k] = 2 * (1 - 2 * n[i]) * dn
 
     # Interpair Electron correlation #
 
@@ -336,24 +342,18 @@ def der_CJCKD7(n, ista, dn_dgamma, no1, ndoc, nalpha, nbeta, nv, nbf5, ndns, ncw
         ll = no1 + ndns + (ndoc - l - 1)
         ul = ll + ndoc * ncwo
 
-        n_strong = n[ldx]
-        n_weak = n[ll:ul:ndoc]
-
         Dcj12r[ldx, ll:ul:ndoc, :nv] = 0
         Dcj12r[ll:ul:ndoc, ldx, :nv] = 0
 
         Dcj12r[ll:ul:ndoc, ll:ul:ndoc, :nv] = 0
 
-        a = max(n_strong, 10**-15)
-        b = n_weak.copy()
-        b[b < 10**-15] = 10**-15
-
+        # calcoccg accounts for the symmetric term by multiplying by two.
+        root_weak = root[ll:ul:ndoc]
         for k in range(nv):
-            dn_strong = dn_dgamma[ldx, k]
-            dn_weak = dn_dgamma[ll:ul:ndoc, k]
-            Dck12r[ldx, ll:ul:ndoc, k] = 1 / 2 * 1 / np.sqrt(a) * dn_strong * np.sqrt(n_weak)
-            Dck12r[ll:ul:ndoc, ldx, k] = 1 / 2 * 1 / np.sqrt(b) * dn_weak * np.sqrt(n_strong)
-            Dck12r[ll:ul:ndoc, ll:ul:ndoc, k] = -1 / 2 * np.outer(1 / np.sqrt(b) * dn_weak, np.sqrt(n_weak))
+            droot_weak = droot[ll:ul:ndoc, k]
+            Dck12r[ldx, ll:ul:ndoc, k] = droot[ldx, k] * root_weak
+            Dck12r[ll:ul:ndoc, ldx, k] = droot_weak * root[ldx]
+            Dck12r[ll:ul:ndoc, ll:ul:ndoc, k] = -np.outer(droot_weak, root_weak)
 
     return Dcj12r, Dck12r
 
@@ -562,10 +562,11 @@ def compute_2RDM(pp, n):
         inter[ll:ul:pp.ndoc, ldx] = 0
         inter[ll:ul:pp.ndoc, ll:ul:pp.ndoc] = 0
 
-        intra[ldx, ldx] = np.sqrt(n_strong * n_strong)
-        intra[ldx, ll:ul:pp.ndoc] = -np.sqrt(n_strong * n_weak)
-        intra[ll:ul:pp.ndoc, ldx] = -np.sqrt(n_strong * n_weak)
-        intra[ll:ul:pp.ndoc, ll:ul:pp.ndoc] = np.sqrt(np.outer(n_weak, n_weak))
+        root_weak = np.sqrt(n_weak)
+        intra[ldx, ldx] = n_strong
+        intra[ldx, ll:ul:pp.ndoc] = -np.sqrt(n_strong) * root_weak
+        intra[ll:ul:pp.ndoc, ldx] = -np.sqrt(n_strong) * root_weak
+        intra[ll:ul:pp.ndoc, ll:ul:pp.ndoc] = np.outer(root_weak, root_weak)
 
     for i in range(pp.nbeta, pp.nalpha):
         inter[i, i] = 0
