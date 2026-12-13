@@ -624,21 +624,17 @@ def n_to_gammas_trigonometric(n, no1, ndoc, ndns, ncwo):
 def n_to_gammas_softmax(n, no1, ndoc, ndns, ncwo):
     """Transform n to gammas in the softmax encoding"""
 
-    nv = ncwo * ndoc
-    gamma = np.zeros(nv)
+    first_weak = no1 + ndns
+    gamma = np.empty(ndoc * ncwo)
+    if len(n) < first_weak + len(gamma):
+        raise ValueError("Missing occupations for the requested pair layout")
+
+    # A zero weight has no finite logit. Keep every positive FP64 weight.
+    smallest = np.nextafter(0.0, 1.0)
     for i in range(ndoc):
-
-        ll = no1 + ndns + (ndoc - i - 1)
-        ul = ll + ndoc * (ncwo - 1)
-
-        llg = ll - ndns - no1
-        ulg = ul - ndns - no1
-
-        n_pi = n[ll:ul:ndoc]
-        gamma_pi = gamma[llg:ulg:ndoc]
-
-        for j in range(ncwo):
-            gamma_pi[j] = np.log(max(n_pi[j], 1e-16)) - np.log(n[i])
+        log_ref = np.log(max(n[no1 + i], smallest))
+        for k in range(ndoc - i - 1, len(gamma), ndoc):
+            gamma[k] = np.log(max(n[first_weak + k], smallest)) - log_ref
 
     return gamma
 

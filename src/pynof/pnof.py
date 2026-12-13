@@ -774,6 +774,7 @@ def ocupacion_softmax(x, no1, ndoc, nalpha, nv, nbf5, ndns, ncwo, HighSpin):
 
     n = np.zeros((nbf5))
     dn_dx = np.zeros((nbf5, nv))
+    n[:no1] = 1.0
 
     if not HighSpin:
         n[no1 + ndoc : no1 + ndns] = 0.5  # (no1+ndoc,no1+ndns]
@@ -783,24 +784,24 @@ def ocupacion_softmax(x, no1, ndoc, nalpha, nv, nbf5, ndns, ncwo, HighSpin):
     exp_x = np.exp(x)
 
     for i in range(ndoc):
+        idx = no1 + i
         ll = no1 + ndns + (ndoc - i - 1)
         ul = ll + ndoc * ncwo
         n_pi = n[ll:ul:ndoc]
 
         ll_x = (ndoc -i - 1)
         ul_x = ll_x + ndoc * ncwo
-        dn_g_dx_pi = dn_dx[i, ll_x:ul_x:ndoc]
+        dn_g_dx_pi = dn_dx[idx, ll_x:ul_x:ndoc]
         dn_pi_dx_pi = dn_dx[ll:ul:ndoc, ll_x:ul_x:ndoc]
-        dn_pi_dx_g = dn_dx[ll:ul:ndoc, i]
 
         exp_x_pi = exp_x[ll_x:ul_x:ndoc]
 
         den = 1 + np.sum(exp_x_pi)
 
-        n[i] = 1 / den
+        n[idx] = 1 / den
         n_pi[:] = exp_x_pi / den
 
-        dn_g_dx_pi[:] = -n[i] * n_pi
+        dn_g_dx_pi[:] = -n[idx] * n_pi
         dn_pi_dx_pi[:, :] = -np.outer(n_pi, n_pi)
 
         for j in range(ncwo):
