@@ -245,16 +245,33 @@ def der_CJCKD5(n, ista, dn_dgamma, no1, ndoc, nalpha, nbeta, nv, nbf5, ndns, ncw
 
 
 # CJCKD7
+@njit(cache=True)
+def _pnof7_factors(n, ista, no1, ndoc, ndns, ncwo, paired):
+    """Compute the PNOF7 interpair factors, including nearly full orbitals."""
+    holes = 1.0 - n
+    if paired:
+        # For n > 1/2, sum its partners to avoid cancellation in 1 - n.
+        for i in range(ndoc):
+            ref = no1 + i
+            first = no1 + ndns + (ndoc - i - 1)
+            weak = n[first:first + ndoc * ncwo:ndoc]
+            if n[ref] > 0.5:
+                holes[ref] = np.sum(weak)
+            else:
+                for j in range(ncwo):
+                    if weak[j] > 0.5:
+                        holes[first + j * ndoc] = n[ref] + np.sum(weak[:j]) + np.sum(weak[j + 1:])
+                        break
+    if ista == 0:
+        return np.sqrt(np.maximum(n * holes, 0.0))
+    return 2.0 * n * holes
+
+
 @njit(parallel=True, cache=True)
-def CJCKD7(n, ista, no1, ndoc, nsoc, nbeta, nalpha, ndns, ncwo, MSpin):
+def CJCKD7(n, ista, no1, ndoc, nsoc, nbeta, nalpha, ndns, ncwo, MSpin, paired=True):
     """PNOF7 coefficients C^J and C^K that multiply J and K integrals"""
 
-    if ista == 0:
-        fi = n * (1 - n)
-        fi[fi <= 0] = 0
-        fi = np.sqrt(fi)
-    else:
-        fi = 2 * n * (1 - n)
+    fi = _pnof7_factors(n, ista, no1, ndoc, ndns, ncwo, paired)
 
     # Interpair Electron correlation #
 
@@ -289,14 +306,9 @@ def CJCKD7(n, ista, no1, ndoc, nsoc, nbeta, nalpha, ndns, ncwo, MSpin):
 
 
 @njit(parallel=True, cache=True)
-def der_CJCKD7(n, ista, dn_dgamma, no1, ndoc, nalpha, nbeta, nv, nbf5, ndns, ncwo):
+def der_CJCKD7(n, ista, dn_dgamma, no1, ndoc, nalpha, nbeta, nv, nbf5, ndns, ncwo, paired=True):
 
-    if ista == 0:
-        fi = n * (1 - n)
-        fi[fi <= 0] = 0
-        fi = np.sqrt(fi)
-    else:
-        fi = 2 * n * (1 - n)
+    fi = _pnof7_factors(n, ista, no1, ndoc, ndns, ncwo, paired)
 
     dfi_dgamma = np.zeros((nbf5, nv))
     for i in prange(no1, nbf5):
@@ -567,9 +579,13 @@ def compute_2RDM(pp, n):
 
     # PNOF7
     if pp.ipnof == 7 or pp.ipnof == 8:
-        fi = n * (1 - n)
-        fi[fi <= 0] = 0
-        fi = np.sqrt(fi)
+        if pp.ipnof == 7:
+            fi = _pnof7_factors(
+                n, getattr(pp, "ista", 0), pp.no1, pp.ndoc, pp.ndns, pp.ncwo,
+                getattr(pp, "occ_method", "Softmax") != "EBI",
+            )
+        else:
+            fi = np.sqrt(np.maximum(n * (1 - n), 0.0))
         Pi_s = np.outer(fi, fi)
         # Intrapair Electron Correlation
         for l in prange(pp.ndoc):
@@ -660,7 +676,10 @@ def PNOFi_selector(n, p):
     if p.ipnof == 5:
         cj12, ck12 = CJCKD5(n, p.no1, p.ndoc, p.nsoc, p.nbeta, p.nalpha, p.ndns, p.ncwo, p.MSpin)
     if p.ipnof == 7:
-        cj12, ck12 = CJCKD7(n, p.ista, p.no1, p.ndoc, p.nsoc, p.nbeta, p.nalpha, p.ndns, p.ncwo, p.MSpin)
+        cj12, ck12 = CJCKD7(
+            n, p.ista, p.no1, p.ndoc, p.nsoc, p.nbeta, p.nalpha, p.ndns, p.ncwo, p.MSpin,
+            getattr(p, "occ_method", "Softmax") != "EBI",
+        )
     if p.ipnof == 8:
         cj12, ck12 = CJCKD8(n, p.no1, p.ndoc, p.nsoc, p.nbeta, p.nalpha, p.ndns, p.ncwo, p.MSpin)
 
@@ -678,7 +697,8 @@ def der_PNOFi_selector(n, dn_dgamma, p):
         )
     if p.ipnof == 7:
         Dcj12r, Dck12r = der_CJCKD7(
-            n, p.ista, dn_dgamma, p.no1, p.ndoc, p.nalpha, p.nbeta, p.nv, p.nbf5, p.ndns, p.ncwo
+            n, p.ista, dn_dgamma, p.no1, p.ndoc, p.nalpha, p.nbeta, p.nv, p.nbf5, p.ndns, p.ncwo,
+            getattr(p, "occ_method", "Softmax") != "EBI",
         )
     if p.ipnof == 8:
         Dcj12r, Dck12r = der_CJCKD8(
