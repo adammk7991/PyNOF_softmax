@@ -183,11 +183,6 @@ def compute_energy(
         if printmode:
             print(message)
 
-    if p.orb_method == "ID":
-        np.save(p.title + "_fmiug0.npy", fmiug0)
-    if p.orb_method == "ADAM":
-        np.save(p.title + "_fmiug0.npy", fmiug0)
-
     n, cj12, ck12 = _occupation_state(gamma, p)
     E, elag, sumdiff, maxdiff = pynof.ENERGY1r(C, n, H, I, b_mnl, cj12, ck12, p)
     if printmode:
@@ -199,6 +194,11 @@ def compute_energy(
 
     np.save(p.title + "_C.npy", C)
     np.save(p.title + "_n.npy", n)
+    # Only ID updates this guess. Overwrite any previous one with a numeric
+    # empty array when absent, so all restarts can use allow_pickle=False.
+    if p.orb_method != "ID":
+        fmiug0 = None
+    np.save(p.title + "_fmiug0.npy", np.empty(0) if fmiug0 is None else fmiug0, allow_pickle=False)
 
     if printmode:
         print("")

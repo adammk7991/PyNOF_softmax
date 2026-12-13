@@ -15,14 +15,29 @@ def read_n(title="pynof"):
 
 
 def read_fmiug0(title="pynof"):
-    fmiug0 = np.load(title + "_fmiug0.npy")
-    return fmiug0
+    path = title + "_fmiug0.npy"
+    try:
+        guess = np.load(path, allow_pickle=False)
+    except ValueError:
+        # Historical ADAM files saved None as a scalar object array.
+        # Recognize its header without deserializing the object.
+        with open(path, "rb") as stream:
+            if np.lib.format.read_magic(stream) == (1, 0):
+                shape, _, dtype = np.lib.format.read_array_header_1_0(stream)
+                if shape == () and dtype.hasobject:
+                    return None
+        raise
+    return guess if guess.size else None
 
 
 def read_all(title="pynof"):
     C = read_C(title)
     n = read_n(title)
-    fmiug0 = read_fmiug0(title)
+    try:
+        fmiug0 = read_fmiug0(title)
+    except FileNotFoundError:
+        # Older Rotations runs wrote only the orbitals and occupations.
+        fmiug0 = None
 
     return C, n, fmiug0
 

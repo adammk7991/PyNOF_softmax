@@ -174,3 +174,24 @@ def test_id_must_continue_when_lagrange_difference_masks_a_large_gradient(h4, mo
     monkeypatch.setattr(pynof, "ENERGY1r", lambda *args: (-4.0, elag, 1e-4, 1e-4))
     result = pynof.orboptr(c, None, h, eri, b, None, None, 0, 0, None, p, False)
     assert result[-1] is not None
+
+
+@pytest.mark.parametrize("old_method", ["ADAM", "Rotations"])
+def test_restart_files_without_an_id_guess(tmp_path, old_method):
+    title = str(tmp_path / "legacy")
+    np.save(title + "_C.npy", np.eye(2))
+    np.save(title + "_n.npy", np.array([0.8, 0.2]))
+    if old_method == "ADAM":
+        # Historical ADAM files stored None as a pickled object array.
+        np.save(title + "_fmiug0.npy", None)
+    c, n, guess = pynof.read_all(title)
+    np.testing.assert_array_equal(c, np.eye(2))
+    np.testing.assert_array_equal(n, [0.8, 0.2])
+    assert guess is None
+
+
+def test_malformed_id_guess_is_not_silently_ignored(tmp_path):
+    path = tmp_path / "broken_fmiug0.npy"
+    path.write_bytes(b"invalid")
+    with pytest.raises(ValueError):
+        pynof.read_fmiug0(str(tmp_path / "broken"))
