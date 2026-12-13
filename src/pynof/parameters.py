@@ -128,15 +128,9 @@ class param:
             self.nzerosm = abs(int(np.log10(self.threshl))) + 2
 
     def set_ncwo(self, ncwo):
-        # if(self.ne==2):
-        #    ncwo= -1
-        if self.ndns != 0:
-            if self.ndoc > 0:
-                if ncwo != 1:
-                    if ncwo == -1 or ncwo > self.nvir / self.ndoc:
-                        ncwo = int(self.nvir / self.ndoc)
-            else:
-                ncwo = 0
+        available = self.nvir // self.ndoc if self.ndoc else 0
+        if ncwo == -1 or ncwo > available:
+            ncwo = available
 
         self.ncwo = ncwo
 

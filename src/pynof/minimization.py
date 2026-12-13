@@ -78,11 +78,11 @@ def occoptr(gamma, C, H, I, b_mnl, p):
 
     J_MO, K_MO, H_core = pynof.computeJKH_MO(C, H, I, b_mnl, p)
 
-    E = 0
     nit = 0
     success = True
 
-    if p.ndoc > 0 and not p.freeze_occ:
+    optimize = p.ndoc > 0 and p.nv > 0 and not p.freeze_occ
+    if optimize:
         res = minimize(
             pynof.calcocce, gamma, args=(J_MO, K_MO, H_core, p), jac=pynof.calcoccg, method=p.occupation_optimizer
         )
@@ -93,6 +93,8 @@ def occoptr(gamma, C, H, I, b_mnl, p):
 
     n, dR = pynof.ocupacion(gamma, p.no1, p.ndoc, p.nalpha, p.nv, p.nbf5, p.ndns, p.ncwo, p.HighSpin, p.occ_method)
     cj12, ck12 = pynof.PNOFi_selector(n, p)
+    if not optimize:
+        E = pynof.calce(n, cj12, ck12, J_MO, K_MO, H_core, p)
 
     return E, nit, success, gamma, n, cj12, ck12
 

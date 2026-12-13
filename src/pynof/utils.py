@@ -609,6 +609,8 @@ def n_to_gammas_trigonometric(n, no1, ndoc, ndns, ncwo):
 
     nv = ncwo * ndoc
     gamma = np.zeros(nv)
+    if ncwo == 0:
+        return gamma
     for i in range(ndoc):
         idx = no1 + i
         gamma[i] = np.arccos(np.sqrt(2.0 * n[idx] - 1.0))

@@ -710,6 +710,11 @@ def ocupacion_trigonometric(gamma, no1, ndoc, nalpha, nv, nbf5, ndns, ncwo, High
     dn_dgamma = np.zeros((nbf5, nv))
     dni_dgammai = np.zeros((nbf5))
 
+    if ncwo == 0:
+        n[:no1 + ndoc] = 1.0
+        n[no1 + ndoc:no1 + ndns] = 1.0 if HighSpin else 0.5
+        return n, dn_dgamma
+
     n[0:no1] = 1  # [1,no1]
 
     n[no1 : no1 + ndoc] = 1 / 2 * (1 + np.cos(gamma[:ndoc]) ** 2)  # (no1,no1+ndoc]
@@ -772,40 +777,38 @@ def ocupacion_softmax(x, no1, ndoc, nalpha, nv, nbf5, ndns, ncwo, HighSpin):
     """Transform gammas to n according to the softmax
     parameterization of the occupation numbers"""
 
-    n = np.zeros((nbf5))
+    if len(x) != ndoc * ncwo or nv != len(x) or nbf5 < no1 + ndns + nv:
+        raise ValueError("Inconsistent softmax parameter or orbital dimensions")
+
+    n = np.zeros(nbf5)
     dn_dx = np.zeros((nbf5, nv))
-    n[:no1] = 1.0
-
-    if not HighSpin:
-        n[no1 + ndoc : no1 + ndns] = 0.5  # (no1+ndoc,no1+ndns]
-    elif HighSpin:
-        n[no1 + ndoc : no1 + ndns] = 1.0  # (no1+ndoc,no1+ndns]
-
-    exp_x = np.exp(x)
+    n[:no1 + ndoc] = 1.0
+    n[no1 + ndoc : no1 + ndns] = 1.0 if HighSpin else 0.5
+    if ncwo == 0:
+        return n, dn_dx
 
     for i in range(ndoc):
         idx = no1 + i
-        ll = no1 + ndns + (ndoc - i - 1)
-        ul = ll + ndoc * ncwo
-        n_pi = n[ll:ul:ndoc]
+        first = ndoc - i - 1
+        weak = no1 + ndns + first
+        logits = x[first:nv:ndoc]
+        n_pi = n[weak:weak + nv:ndoc]
 
-        ll_x = (ndoc -i - 1)
-        ul_x = ll_x + ndoc * ncwo
-        dn_g_dx_pi = dn_dx[idx, ll_x:ul_x:ndoc]
-        dn_pi_dx_pi = dn_dx[ll:ul:ndoc, ll_x:ul_x:ndoc]
+        # Shift the whole pair, including the implicit reference logit 0.
+        shift = max(0.0, np.max(logits))
+        reference = np.exp(-shift)
+        weights = np.exp(logits - shift)
+        den = reference + np.sum(weights)
+        n[idx] = reference / den
+        n_pi[:] = weights / den
 
-        exp_x_pi = exp_x[ll_x:ul_x:ndoc]
-
-        den = 1 + np.sum(exp_x_pi)
-
-        n[idx] = 1 / den
-        n_pi[:] = exp_x_pi / den
-
-        dn_g_dx_pi[:] = -n[idx] * n_pi
-        dn_pi_dx_pi[:, :] = -np.outer(n_pi, n_pi)
-
+        dn_dx[idx, first:nv:ndoc] = -n[idx] * n_pi
+        block = dn_dx[weak:weak + nv:ndoc, first:nv:ndoc]
+        block[:, :] = -np.outer(n_pi, n_pi)
         for j in range(ncwo):
-            dn_pi_dx_pi[j, j] += n_pi[j]
+            # Sum the partners directly: 1 - n_pi[j] can round to zero.
+            hole = n[idx] + np.sum(n_pi[:j]) + np.sum(n_pi[j + 1:])
+            block[j, j] = n_pi[j] * hole
 
     return n, dn_dx
 
